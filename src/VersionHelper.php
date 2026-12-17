@@ -3,65 +3,33 @@ declare(strict_types=1);
 namespace ParagonIE\HaliteLegacy;
 
 use ParagonIE\ConstantTime\Binary;
-use ParagonIE\HaliteLegacy\V1\Halite as HaliteV1;
-use ParagonIE\HaliteLegacy\V2\Halite as HaliteV2;
-use ParagonIE\HaliteLegacy\V3\Halite as HaliteV3;
-use ParagonIE\HaliteLegacy\V4\Halite as HaliteV4;
 
 final class VersionHelper
 {
-    const LATEST = 5;
+    const LATEST = 6;
+
+    // Wire versions are independent of the installed Halite release.
+    private const VERSIONS = [
+        "\x01\x00" => 1,
+        "\x02\x01" => 2,
+        "\x03\x00" => 3,
+        "\x04\x00" => 4,
+        "\x05\x00","\x05\x01" => 5,
+        "\x06\x00" => self::LATEST,
+    ];
 
     /**
-     * @param string $data
-     * @return int
+     * Inspect the raw header of a message, file or key before authentication.
+     *
      * @throws InvalidVersionException
      */
     public static function inferVersionFromCiphertext(string $data): int
     {
-        $header = Binary::safeSubstr($data, 0, 4);
-        // Version 1
-        if (hash_equals(HaliteV1::HALITE_VERSION, $header)) {
-            return 1;
-        }
-        if (hash_equals(HaliteV1::HALITE_VERSION_FILE, $header)) {
-            return 1;
-        }
-        if (hash_equals(HaliteV1::HALITE_VERSION_KEYS, $header)) {
-            return 1;
-        }
-
-        // Version 2
-        if (hash_equals(HaliteV2::HALITE_VERSION, $header)) {
-            return 2;
-        }
-        if (hash_equals(HaliteV2::HALITE_VERSION_FILE, $header)) {
-            return 2;
-        }
-        if (hash_equals(HaliteV2::HALITE_VERSION_KEYS, $header)) {
-            return 2;
-        }
-
-        // Version 3
-        if (hash_equals(HaliteV3::HALITE_VERSION, $header)) {
-            return 3;
-        }
-        if (hash_equals(HaliteV3::HALITE_VERSION_FILE, $header)) {
-            return 3;
-        }
-        if (hash_equals(HaliteV3::HALITE_VERSION_KEYS, $header)) {
-            return 3;
-        }
-
-        // Version 4
-        if (hash_equals(HaliteV4::HALITE_VERSION, $header)) {
-            return 4;
-        }
-        if (hash_equals(HaliteV4::HALITE_VERSION_FILE, $header)) {
-            return 4;
-        }
-        if (hash_equals(HaliteV4::HALITE_VERSION_KEYS, $header)) {
-            return 4;
+        $type = Binary::safeSubstr($data, 0, 2);
+        $version = Binary::safeSubstr($data, 2, 2);
+        if (in_array($type, ["\x31\x40", "\x31\x41", "\x31\x42"], true)
+            && isset(self::VERSIONS[$version])) {
+            return self::VERSIONS[$version];
         }
 
         throw new InvalidVersionException('Could not infer version from ciphertext');
