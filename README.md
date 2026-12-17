@@ -19,83 +19,64 @@ Use Composer.
 composer require paragonie/halite-legacy
 ```
 
-### Migrating Code
+## Migrating from Halite v5 to v6
 
-Simply use the legacy classes to facilitate decryption, and re-encrypt with
-the latest version of Halite.
+The `ParagonIE\HaliteLegacy\V5` namespace contains Halite 5.2.0 and requires
+PHP 8.1 or newer. It can read both v5 formats, including data written by
+5.1.6 and earlier. Halite v6 requires PHP 8.5 or newer.
 
-```php
-<?php
-use ParagonIE\Halite\Symmetric\{
-    Crypto,
-    EncryptionKey    
-};
-use ParagonIE\HaliteLegacy\V3\Symmetric\{
-    Crypto as LegacyCrypto,
-    EncryptionKey as LegacyKey
-};
-use ParagonIE\HaliteLegacy\V3\HiddenString as LegacyHiddenString;
-use ParagonIE\HiddenString\HiddenString;
+If any readers still run 5.1.4 or earlier, upgrade them to 5.1.6 first.
+The bundled V5 writer emits the newer 5.2.0 format, which those older
+readers cannot decrypt.
 
-/**
- * @var EncryptionKey $encKey
- * @var LegacyKey $oldKey
- * @var string $ciphertext
- * @var LegacyHiddenString $plaintext
- */
-$plaintext = LegacyCrypto::decrypt($ciphertext, $oldKey);
-$storeMe = Crypto::encrypt(
-    new HiddenString($plaintext->getString()),
-    $encKey
-);
-```
+1. Deploy readers that handle both v5 and v6 everywhere, including background
+   workers. Keep writing v5 until every reader can decrypt v6 messages.
+2. Switch writers to v6. Re-encrypt old records as you read them or in a batch.
+   Keep the v5 key available until all old records and backups have been migrated.
 
-## How To Perform A Migration
+### Migrating a symmetric message
 
-It is essential when migrating from an old version of Halite to do a two-putt migration. This is the Platonic ideal; the
-minimal number of steps necessary to prevent a "split brain" scenario in a distributed system.
-
-First, update your code to use HaliteLegacy to read the old ciphertext formats. (See [migrating code](#migrating-code)
-above). It is imperative that you test and rollout this change first before proceeding to the next step.
-
-Next, update your code to start writing the new ciphertext format using Halite proper. 
-
-We provide a class called `VersionHelper` for inferring the version of a ciphertext from an encrypted message.
-You can use it like so:
+This example assumes Halite v6 is installed alongside this library. Load each
+key with its own version of `KeyFactory`. Use the same associated data that was
+supplied when the message was encrypted, or an empty string if none was used.
 
 ```php
 <?php
+use ParagonIE\ConstantTime\Base64UrlSafe;
+use ParagonIE\Halite\KeyFactory;
+use ParagonIE\Halite\Symmetric\Crypto;
+use ParagonIE\HaliteLegacy\V5\KeyFactory as V5KeyFactory;
+use ParagonIE\HaliteLegacy\V5\Symmetric\Crypto as V5Crypto;
 use ParagonIE\HaliteLegacy\VersionHelper;
-use ParagonIE\Halite\Symmetric\Crypto as SymmetricLatest;
-use ParagonIE\HaliteLegacy\V4\Symmetric\Crypto as SymmetricV4;
 
-// Version will be an integer, or it will throw
-$inferredVersion = VersionHelper::inferVersionFromCiphertext($ciphertext);
+$v5Key = V5KeyFactory::loadEncryptionKey($v5KeyPath);
+$v6Key = KeyFactory::loadEncryptionKey($v6KeyPath);
 
-if ($inferredVersion === VersionHelper::LATEST) {
-    // If it's the latest, use Halite:
-    $plaintext = SymmetricLatest::decrypt($ciphertext, $secretKey);
-} elseif ($inferredVersion === 4) {
-    // If it's an explicitly-supported legacy version, decrypt it
-    $plaintext = SymmetricV4::decrypt($ciphertext, $secretKey);
-    
-    // Recommended: Re-encrypt with the latest version:
-    $reEncrypted = SymmetricLatest::encrypt($plaintext, $secretKey);
+// Halite encodes messages as URL-safe Base64 by default.
+$raw = Base64UrlSafe::decode($ciphertext);
+$version = VersionHelper::inferVersionFromCiphertext($raw);
+if ($version === 5) {
+    $plaintext = V5Crypto::decryptWithAD($raw, $v5Key, $aad, true);
+    // Enable this write only after every reader supports v6.
+    $replacement = Crypto::encryptWithAD($plaintext, $v6Key, $aad);
+} elseif ($version === 6) {
+    $plaintext = Crypto::decryptWithAD($raw, $v6Key, $aad, true);
 } else {
-    throw new Exception('We never supported v3 ciphertexts. Abort!');
+    throw new RuntimeException('Unexpected Halite version');
 }
 ```
 
-### What If You Attempt A Migration Out Of Order?
+`VersionHelper` reads the first four raw bytes of a message, file, or key.
+Decode hex key exports before passing them to the helper. Unknown headers
+raise `InvalidVersionException`. The header only selects a reader. Always
+authenticate the data by successfully decrypting it before using the plaintext.
 
-Let's say you have 100 servers that handle ciphertext encrypted with Halite v4. (An arbitrary number.) 
+For files written with the original v5 format, check the associated data
+against a trusted source before re-encrypting. Those files did not reliably
+authenticate its contents.
 
-If you don't follow the two-putt migration strategy we outlined above, rolling out an update to Halite v5 will create 
-the risk of a split-brain scenario where some servers were updated and start emitting v5 ciphertexts before stale 
-servers can decrypt them successfully.
-
-By performing the migration the way we recommend, you guarantee **all your servers can read v5** before *any* begin 
-writing messages using v5.
+For v1 or v2 migrations, use `paragonie/sodium_compat` 1.x for the old
+`Sodium` namespace before moving to Halite v6.
 
 ## Support Contracts
 
